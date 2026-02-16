@@ -57,6 +57,12 @@ df = pro.trade_cal(exchange='SSE', start_date='20240101', end_date='20241231')
 df_basic = pro.stock_basic(exchange='', list_status='L', fields='ts_code,symbol,name')
 ```
 
+**Token 使用规范（所有下载脚本统一遵守）**
+
+- **唯一用法**：在脚本中通过 `get_pro_api(config.tushare_token, config.tushare_http_url)` 获取 Pro API，不要单独调用 `ts.set_token(...)`，也不要先取 `token = config.tushare_token` 再传入。
+- **配置来源**：Token 与可选自定义地址由 `utils.config` 从项目根目录 `.env` 加载；对应环境变量为 `TUSHARE_TOKEN`、`TS_HTTP_URL`（可选）。
+- **可选校验**：若需提前判断是否已配置，可使用 `if not config.tushare_token: ... return`；调用后若 `pro is None` 表示初始化失败，再做错误处理或退出。
+
 ---
 
 ### 2. db_utils — PostgreSQL 数据库工具
@@ -338,6 +344,11 @@ def main():
     python fetch/fetch_pro_bar_to_db.py --start-date YYYYMMDD
     ```
     更多脚本与用法见 [docs/python_scripts_inventory.md](docs/python_scripts_inventory.md)。
+
+## 测试
+
+- **快速可运行性测试**（不要求数据库或 Token）：在项目根目录执行 `./scripts/run_fetch_tests.sh`，检查 17 个下载脚本是否能正常启动并退出。
+- **完整集成测试**（验证数据入库）：在项目根目录执行 `python scripts/run_fetch_integration_test.py`。会按依赖顺序执行所有下载脚本、校验配置与数据库连接，并在执行前后统计各表记录数以确认数据入库。**前提**：`.env` 中已正确配置 `TUSHARE_TOKEN` 及 PostgreSQL（`DB_HOST`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` 等）。日志写入 `logs/fetch_integration_test_YYYYMMDD_HHMMSS.log`。
 
 ## 项目结构
 

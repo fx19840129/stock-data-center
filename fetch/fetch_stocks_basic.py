@@ -19,6 +19,9 @@ from sqlalchemy.dialects.postgresql import insert
 from utils.config import config
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 from utils.ts_utils import get_pro_api
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 
 # 1. Define Table Schema (Matches Tushare Doc ID 26)
 STOCK_BASIC_SCHEMA = """
@@ -49,13 +52,13 @@ FIELDS = (
 
 def fetch_by_status(pro, status):
     """Fetch stocks by list_status (L=Listed, D=Delisted, P=Paused)."""
-    print(f"Fetching list_status='{status}'...", end=" ")
+    logger.info("请求 stock_basic: list_status=%s", status)
     try:
         df = pro.stock_basic(exchange='', list_status=status, fields=FIELDS)
-        print(f"Done. Found {len(df)} records.")
+        logger.info("list_status=%s 返回 %d 条", status, len(df))
         return df
     except Exception as e:
-        print(f"Error: {e}")
+        logger.error("获取 list_status=%s 失败: %s", status, e, exc_info=True)
         return pd.DataFrame()
 
 def save_to_db(engine, df):
@@ -75,55 +78,52 @@ def save_to_db(engine, df):
     metadata = MetaData()
     table = Table(table_name, metadata, autoload_with=engine)
     
-    # Batch insert to avoid huge SQL statements
     batch_size = 2000
     total = len(records)
-    
-    print(f"Upserting {total} records into DB...")
-    
+    logger.info("开始 Upsert stock_basic，共 %d 条，batch_size=%d", total, batch_size)
+
     with engine.begin() as conn:
         for i in range(0, total, batch_size):
             batch = records[i : i + batch_size]
             stmt = insert(table).values(batch)
-            
-            # On conflict, update everything except ts_code (PK)
             update_dict = {c.name: c for c in stmt.excluded if c.name != 'ts_code'}
-            
             do_update_stmt = stmt.on_conflict_do_update(
                 index_elements=['ts_code'],
                 set_=update_dict
             )
             conn.execute(do_update_stmt)
-            print(f"  Processed {min(i + batch_size, total)}/{total}...", end="\r")
-            
-    print("\nDatabase update complete.")
+            logger.debug("已写入 %d/%d 条", min(i + batch_size, total), total)
+
+    logger.info("stock_basic 表写入完成，共 %d 条", total)
 
 def run():
-    # Init API & DB
+    logger.info("========== fetch_stocks_basic 开始 ==========")
     pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+    if pro is None:
+        logger.error("Tushare API 初始化失败，退出")
+        logger.info("========== fetch_stocks_basic 结束 ==========")
+        return
     engine = get_postgres_engine(config)
-    
-    # Init Table
+    logger.info("数据库连接已建立")
     create_table_if_not_exists(engine, 'stock_basic', STOCK_BASIC_SCHEMA)
-    
-    # Fetch All Statuses
+    logger.info("表 stock_basic 已检查/创建")
+
     all_dfs = []
     for status in ['L', 'P', 'D']:
         df = fetch_by_status(pro, status)
         if not df.empty:
             all_dfs.append(df)
-        time.sleep(0.5) # Be polite to API
-        
+        time.sleep(0.5)
     if not all_dfs:
-        print("No data fetched.")
+        logger.warning("未获取到任何股票基础数据，退出")
+        logger.info("========== fetch_stocks_basic 结束 ==========")
         return
 
-    # Combine
     full_df = pd.concat(all_dfs, ignore_index=True)
-    
-    # Save
+    logger.info("合并后共 %d 条股票基础数据", len(full_df))
     save_to_db(engine, full_df)
-    print(f"Total stocks in database: {len(full_df)}")
+    logger.info("========== fetch_stocks_basic 结束，合计 %d 条 ==========", len(full_df))
+
 
 if __name__ == '__main__':
     run()

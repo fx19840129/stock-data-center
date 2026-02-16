@@ -3,15 +3,14 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import argparse
-import logging
 from datetime import datetime, timedelta
 
 from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, upsert_df_to_postgres
+from utils.log_utils import get_logger
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 TABLE_NAME = 'ths_daily'
 PRIMARY_KEYS = ['ts_code', 'trade_date']
@@ -26,9 +25,10 @@ def fetch_and_save_ths_daily(trade_date=None, start_date=None, end_date=None, ts
         end_date (str): End date for a date range (YYYYMMDD).
         ts_code (str): Specific Tushare code for the sector/concept.
     """
+    logger.info("========== fetch_ths_daily 开始 ==========")
     pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
-        logger.error("Tushare API init failed.")
+        logger.error("Tushare API 初始化失败")
         return
     engine = get_postgres_engine(config)
     df = None
@@ -57,12 +57,11 @@ def fetch_and_save_ths_daily(trade_date=None, start_date=None, end_date=None, ts
             upsert_df_to_postgres(df, engine, TABLE_NAME, PRIMARY_KEYS)
             logger.info(f"Successfully upserted {len(df)} records into {TABLE_NAME}.")
         else:
-            logger.info("No data fetched from Tushare for ths_daily with the given parameters.")
-
+            logger.info("未获取到 ths_daily 数据")
     except Exception as e:
-        logger.error(f"Error fetching or saving ths_daily data: {e}")
-        import traceback
-        logger.error(traceback.format_exc())
+        logger.error("获取或保存 ths_daily 失败: %s", e, exc_info=True)
+    logger.info("========== fetch_ths_daily 结束 ==========")
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Fetch ths_daily data from Tushare and save to PostgreSQL.')

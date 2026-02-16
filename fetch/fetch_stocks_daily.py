@@ -18,7 +18,10 @@ from datetime import datetime, timedelta
 from utils.config import config
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 from utils.ts_utils import get_pro_api
+from utils.log_utils import get_logger
 import pandas as pd
+
+logger = get_logger(__name__)
 import numpy as np
 from sqlalchemy.dialects.postgresql import insert
 
@@ -303,87 +306,80 @@ def save_to_db(engine, df):
         conn.execute(stmt)
 
     try:
-        with engine.begin() as connection: # Use engine.begin() for transactional block
+        with engine.begin() as connection:
             final_df.to_sql('stocks_daily', connection, if_exists='append', index=False, method=upsert, chunksize=500)
-        print(f"Successfully saved {len(final_df)} records to stocks_daily.")
+        logger.info("stocks_daily 写入完成，共 %d 条", len(final_df))
     except Exception as e:
-        print(f"DB Error for stocks_daily: {e}")
+        logger.error("stocks_daily 写入失败: %s", e, exc_info=True)
 
 def run(start_date, end_date=None):
-    # Init API & DB
-    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
-    engine = get_postgres_engine(config)
-    
-    # Create tables if they don't exist
-    create_table_if_not_exists(engine, 'stocks_daily', STOCKS_DAILY_SCHEMA, new_columns=NEW_STOCK_DAILY_COLUMNS)
-    create_table_if_not_exists(engine, 'stocks_daily_raw', STOCKS_DAILY_RAW_SCHEMA)
-    create_table_if_not_exists(engine, 'adj_factor_raw', ADJ_FACTOR_RAW_SCHEMA)
-    
-    # 获取所有股票代码
-    with engine.connect() as conn:
-        stock_basic_df = pd.read_sql("SELECT ts_code FROM stock_basic", conn)
-    all_ts_codes = stock_basic_df['ts_code'].tolist()
-    
-    # 获取需要更新的交易日期，只获取比最近日期更早的，或者首次获取
-    if not start_date:
-        # 如果没有指定开始日期，获取所有交易日历
-        trading_dates = get_trading_dates(pro, '19900101', datetime.now().strftime('%Y%m%d'))
-    else:
-        trading_dates = get_trading_dates(pro, start_date, end_date)
-        
-    if not trading_dates:
-        print("No trading dates found in the specified range.")
-        return
+    logger.info("========== fetch_stocks_daily 开始 ==========")
+    logger.info("日期范围: start_date=%s, end_date=%s", start_date, end_date)
+    try:
+        pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+        if pro is None:
+            logger.error("Tushare API 初始化失败，退出")
+            return  # finally 会打 结束
+        engine = get_postgres_engine(config)
+        logger.info("数据库连接已建立")
 
-    # 为每个股票获取数据
-    for i, ts_code in enumerate(all_ts_codes):
-        print(f"[{i+1}/{len(all_ts_codes)}] Fetching daily data for {ts_code}...", end="\r")
-        sys.stdout.flush()
-        
-        # 获取最近一次数据日期
+        create_table_if_not_exists(engine, 'stocks_daily', STOCKS_DAILY_SCHEMA, new_columns=NEW_STOCK_DAILY_COLUMNS)
+        create_table_if_not_exists(engine, 'stocks_daily_raw', STOCKS_DAILY_RAW_SCHEMA)
+        create_table_if_not_exists(engine, 'adj_factor_raw', ADJ_FACTOR_RAW_SCHEMA)
+        logger.info("表 stocks_daily / stocks_daily_raw / adj_factor_raw 已检查/创建")
+
         with engine.connect() as conn:
-            max_date_df = pd.read_sql(f"SELECT MAX(trade_date) FROM stocks_daily WHERE ts_code = '{ts_code}'", conn)
-        last_trade_date_str = max_date_df.iloc[0,0].strftime('%Y%m%d') if not max_date_df.empty and max_date_df.iloc[0,0] is not None else None
-        
-        current_start_date = start_date
-        if last_trade_date_str:
-            # 从最近一次数据日期的下一天开始获取
-            current_start_date = (datetime.strptime(last_trade_date_str, '%Y%m%d') + timedelta(days=1)).strftime('%Y%m%d')
-            if current_start_date > end_date:
-                print(f"[{i+1}/{len(all_ts_codes)}] {ts_code} already up to date. Skipping.")
+            stock_basic_df = pd.read_sql("SELECT ts_code FROM stock_basic", conn)
+        all_ts_codes = stock_basic_df['ts_code'].tolist()
+        logger.info("从 stock_basic 读取 %d 只股票", len(all_ts_codes))
+
+        if not start_date:
+            trading_dates = get_trading_dates(pro, '19900101', datetime.now().strftime('%Y%m%d'))
+        else:
+            trading_dates = get_trading_dates(pro, start_date, end_date)
+        if not trading_dates:
+            logger.warning("指定范围内无交易日，退出")
+            return  # finally 会打 结束
+        logger.info("交易日数量: %d", len(trading_dates))
+
+        for i, ts_code in enumerate(all_ts_codes):
+            logger.debug("[%d/%d] 处理 %s", i + 1, len(all_ts_codes), ts_code)
+            with engine.connect() as conn:
+                max_date_df = pd.read_sql(f"SELECT MAX(trade_date) FROM stocks_daily WHERE ts_code = '{ts_code}'", conn)
+            last_trade_date_str = max_date_df.iloc[0,0].strftime('%Y%m%d') if not max_date_df.empty and max_date_df.iloc[0,0] is not None else None
+
+            current_start_date = start_date
+            if last_trade_date_str:
+                current_start_date = (datetime.strptime(last_trade_date_str, '%Y%m%d') + timedelta(days=1)).strftime('%Y%m%d')
+                if current_start_date > end_date:
+                    logger.debug("%s 已是最新，跳过", ts_code)
+                    continue
+
+            df = pro.daily(ts_code=ts_code, adj='qfq', start_date=current_start_date, end_date=end_date, fields='ts_code,trade_date,open,high,low,close,pre_close,change,pct_chg,vol,amount,turnover_rate,volume_ratio')
+            if df.empty:
+                time.sleep(0.1)
                 continue
 
-        # Tushare pro_bar 接口，adj='qfq', factors=['tor', 'vr']
-        df = pro.daily(ts_code=ts_code, adj='qfq', start_date=current_start_date, end_date=end_date, fields='ts_code,trade_date,open,high,low,close,pre_close,change,pct_chg,vol,amount,turnover_rate,volume_ratio')
-        
-        if df.empty:
-            print(f"No data for {ts_code} from {current_start_date} to {end_date}.                       ")
-            time.sleep(0.1)
-            continue
-            
-        # Add adj_factor if possible
-        adj_df = pro.adj_factor(ts_code=ts_code, start_date=current_start_date, end_date=end_date)
-        if not adj_df.empty:
-            df = pd.merge(df, adj_df[['trade_date', 'adj_factor']], on='trade_date', how='left')
-        else:
-            df['adj_factor'] = 1.0 # Default if no adj_factor available
+            adj_df = pro.adj_factor(ts_code=ts_code, start_date=current_start_date, end_date=end_date)
+            if not adj_df.empty:
+                df = pd.merge(df, adj_df[['trade_date', 'adj_factor']], on='trade_date', how='left')
+            else:
+                df['adj_factor'] = 1.0
 
-        # Process metrics
-        processed_df = process_metrics(df.copy())
-        
-        # Save to DB
-        save_to_db(engine, processed_df)
-        
-        # Save raw daily data
-        save_raw_data_to_db(engine, df[['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'pre_close', 'change', 'pct_chg', 'vol', 'amount']], 'stocks_daily_raw', ['ts_code', 'trade_date'])
-        
-        # Save raw adj_factor data
-        if not adj_df.empty:
-            save_raw_data_to_db(engine, adj_df, 'adj_factor_raw', ['ts_code', 'trade_date'])
+            processed_df = process_metrics(df.copy())
+            save_to_db(engine, processed_df)
+            save_raw_data_to_db(engine, df[['ts_code', 'trade_date', 'open', 'high', 'low', 'close', 'pre_close', 'change', 'pct_chg', 'vol', 'amount']], 'stocks_daily_raw', ['ts_code', 'trade_date'])
+            if not adj_df.empty:
+                save_raw_data_to_db(engine, adj_df, 'adj_factor_raw', ['ts_code', 'trade_date'])
 
-        time.sleep(1.2) # Be polite to Tushare API (调整为每个股票获取数据后暂停，而不是每天暂停)
+            time.sleep(1.2)
+            if (i + 1) % 100 == 0 or i == 0:
+                logger.info("进度: %d/%d 只股票已处理", i + 1, len(all_ts_codes))
 
-    print("\nAll stock daily data fetching complete.")
+    except Exception as e:
+        logger.error("fetch_stocks_daily 执行异常: %s", e, exc_info=True)
+    finally:
+        logger.info("========== fetch_stocks_daily 结束 ==========")
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -393,7 +389,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     
     if not args.dangerously_skip_permissions:
-        print("Error: --dangerously-skip-permissions required.")
+        logger.error("请加上 --dangerously-skip-permissions 参数后再运行")
         sys.exit(1)
         
     run(args.start_date, args.end_date)

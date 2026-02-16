@@ -5,18 +5,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 import pandas as pd
 from datetime import datetime, timedelta
-import logging
 import time
 
 from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
+from utils.log_utils import get_logger
 
-# 配置日志
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # 定义表名和主键
 TABLE_NAME = 'tushare_moneyflow_ind_ths'
@@ -72,17 +68,14 @@ def fetch_and_save_moneyflow_ind_ths():
     """
     获取最近一个交易日所有同花顺行业的资金流向并保存到数据库。
     """
-    logger.info("开始执行资金流向数据获取和入库任务。")
+    logger.info("========== fetch_moneyflow_ind_ths 开始 ==========")
 
     # Tushare API 初始化
-    ts_token = config.tushare_token
-    ts_http_url = config.tushare_http_url
-
-    if not ts_token:
+    if not config.tushare_token:
         logger.error("错误：Tushare token 未设置或无效。")
         return
 
-    pro = get_pro_api(ts_token, ts_http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("错误：Tushare API 初始化失败。")
         return
@@ -131,7 +124,8 @@ def fetch_and_save_moneyflow_ind_ths():
         logger.error(f"数据库操作失败: {e}", exc_info=True)
     finally:
         engine.dispose()
-        logger.info("资金流向数据获取和入库任务完成。")
+        logger.info("========== fetch_moneyflow_ind_ths 结束 ==========")
+
 
 if __name__ == "__main__":
     fetch_and_save_moneyflow_ind_ths()

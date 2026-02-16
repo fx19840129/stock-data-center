@@ -13,11 +13,11 @@ class Config:
     tushare_token = os.getenv('TUSHARE_TOKEN')
     tushare_http_url = os.getenv('TS_HTTP_URL')  # 可选，不设则使用 Tushare 默认地址
 
-    # PostgreSQL 数据库配置
-    db_user = os.getenv('DB_USER')
-    db_password = os.getenv('DB_PASSWORD')
-    db_host = os.getenv('DB_HOST')
-    db_port = os.getenv('DB_PORT')
-    db_name = os.getenv('DB_NAME')
+    # PostgreSQL 数据库配置（支持 DB_* 或 PG* 两种 .env 命名）
+    db_user = os.getenv('DB_USER') or os.getenv('PGUSER')
+    db_password = os.getenv('DB_PASSWORD') or os.getenv('PGPASSWORD')
+    db_host = os.getenv('DB_HOST') or os.getenv('PGHOST')
+    db_port = os.getenv('DB_PORT') or os.getenv('PGPORT')
+    db_name = os.getenv('DB_NAME') or os.getenv('PGDB')
 
 config = Config()

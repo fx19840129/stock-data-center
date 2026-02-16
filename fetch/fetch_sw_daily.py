@@ -10,6 +10,9 @@ from psycopg2.extras import execute_values
 
 from utils.config import config
 from utils.ts_utils import get_pro_api
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 
 # 定义数据库表名
 TABLE_NAME = "tushare_sw_daily"
@@ -21,22 +24,20 @@ def save_to_postgresql(df: pd.DataFrame, table_name: str, primary_keys: list):
     将DataFrame数据保存到PostgreSQL，支持Upsert（存在则更新，不存在则插入）。
     """
     if df.empty:
-        print(f"DataFrame为空，不保存到 {table_name}。")
+        logger.warning("DataFrame 为空，不保存到 %s", table_name)
         return
 
-    # 构造数据库连接字符串
     db_connection_str = (
         f"postgresql+psycopg2://{config.db_user}:{config.db_password}@"
         f"{config.db_host}:{config.db_port}/{config.db_name}"
     )
     engine = create_engine(db_connection_str)
 
-    # 使用 to_sql 创建表结构（如果不存在），或者确保列存在
     try:
         df.head(0).to_sql(table_name, engine, if_exists='append', index=False)
-        print(f"数据库表 {table_name} 结构已确认。")
+        logger.debug("表 %s 结构已确认", table_name)
     except Exception as e:
-        print(f"确认表结构时发生错误: {e}")
+        logger.warning("确认表结构时发生错误: %s", e)
         if "already exists" in str(e):
             pass # 忽略表已存在的错误，继续
         else:
@@ -66,14 +67,10 @@ def save_to_postgresql(df: pd.DataFrame, table_name: str, primary_keys: list):
         # 修改这里：直接传入 list_of_tuples 作为 execute_values 的第三个参数
         execute_values(cur, upsert_sql, list_of_tuples)
         conn.commit()
-        print(f"成功将 {len(df)} 条数据保存到 {table_name} (Upsert)。")
-
-        execute_values(cur, upsert_sql, list_of_tuples)
-        conn.commit()
-        print(f"成功将 {len(df)} 条数据保存到 {table_name} (Upsert)。")
+        logger.info("成功将 %d 条数据保存到 %s (Upsert)", len(df), table_name)
 
     except Exception as e:
-        print(f"保存数据到PostgreSQL时发生错误: {e}")
+        logger.error("保存数据到 PostgreSQL 时发生错误: %s", e, exc_info=True)
         if conn:
             conn.rollback()
         raise
@@ -96,41 +93,42 @@ def get_latest_trade_date(pro):
             df_sorted = df.sort_values(by='cal_date', ascending=False)
             return df_sorted.iloc[0]['cal_date']
     except Exception as e:
-        print(f"获取最新交易日失败: {e}")
+        logger.error("获取最新交易日失败: %s", e)
     return None
 
 def fetch_and_print_sw_daily():
     """
     获取指定日期（最近交易日）的所有申万行业日线行情并保存到PostgreSQL。
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token:
-        print("错误：Tushare token 未设置或无效。")
+    logger.info("========== fetch_sw_daily 开始 ==========")
+    if not config.tushare_token:
+        logger.error("Tushare token 未设置或无效")
+        logger.info("========== fetch_sw_daily 结束 ==========")
         return
 
-    pro = get_pro_api(token, http_url)
-
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
-        print("错误：Tushare API 初始化失败。")
+        logger.error("Tushare API 初始化失败")
+        logger.info("========== fetch_sw_daily 结束 ==========")
         return
 
     latest_trade_date = get_latest_trade_date(pro)
     if not latest_trade_date:
-        print("无法获取最新交易日，无法查询申万行业日线行情。")
+        logger.error("无法获取最新交易日，无法查询申万行业日线行情")
+        logger.info("========== fetch_sw_daily 结束 ==========")
         return
 
-    print(f"正在获取 {latest_trade_date} 的申万行业日线行情...")
+    logger.info("正在获取 %s 的申万行业日线行情", latest_trade_date)
     try:
         df = pro.sw_daily(trade_date=latest_trade_date)
         if df is not None and not df.empty:
-            print(f"成功获取 {len(df)} 条 {latest_trade_date} 的申万行业日线行情数据。")
+            logger.info("成功获取 %d 条 %s 的申万行业日线行情", len(df), latest_trade_date)
             save_to_postgresql(df, TABLE_NAME, PRIMARY_KEYS)
         else:
-            print(f"未获取到 {latest_trade_date} 的申万行业日线行情数据。")
+            logger.warning("未获取到 %s 的申万行业日线行情数据", latest_trade_date)
     except Exception as e:
-        print(f"获取或保存申万行业日线行情数据失败：{e}")
+        logger.error("获取或保存申万行业日线行情失败: %s", e, exc_info=True)
+    logger.info("========== fetch_sw_daily 结束 ==========")
 
 if __name__ == "__main__":
     fetch_and_print_sw_daily()

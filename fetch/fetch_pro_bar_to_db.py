@@ -5,21 +5,19 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import argparse
 import datetime
 import time
-import logging
 
 import pandas as pd
 from sqlalchemy import create_engine, text, Table, Column, String, Date, Numeric, MetaData
 from sqlalchemy.dialects import postgresql
-import tushare as ts
 import numpy as np
 
 from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 
 
 TABLE_NAME = "stocks_pro_bar_daily"
@@ -175,41 +173,42 @@ def main():
                         help='The latest date up to which to fetch data (YYYYMMDD). Defaults to today.')
     args = parser.parse_args()
 
-    # Validate date formats
+    logger.info("========== fetch_pro_bar_to_db 开始 ==========")
+    logger.info("日期范围: start_date=%s, end_date=%s", args.start_date, args.end_date)
     try:
-        datetime.datetime.strptime(args.start_date, '%Y%m%d')
-        datetime.datetime.strptime(args.end_date, '%Y%m%d')
-    except ValueError:
-        logger.error("Invalid date format. Dates must be in YYYYMMDD format.")
-        return
+        try:
+            datetime.datetime.strptime(args.start_date, '%Y%m%d')
+            datetime.datetime.strptime(args.end_date, '%Y%m%d')
+        except ValueError:
+            logger.error("日期格式错误，需为 YYYYMMDD")
+            return
 
-    # Initialize Tushare API
-    ts.set_token(config.TUSHARE_TOKEN)
-    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+        pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+        if pro is None:
+            logger.error("Tushare API 初始化失败")
+            return
+        engine = get_postgres_engine(config)
+        logger.info("数据库连接已建立")
+        create_table_if_not_exists(engine, TABLE_NAME, PRO_BAR_SCHEMA)
+        logger.info("表 %s 已检查/创建", TABLE_NAME)
 
-    # Initialize Database Engine
-    engine = get_postgres_engine(config)
+        try:
+            with engine.connect() as connection:
+                stock_basic_df = pd.read_sql("SELECT ts_code FROM stock_basic", connection)
+            ts_codes = stock_basic_df['ts_code'].tolist()
+            logger.info("从 stock_basic 读取 %d 只股票", len(ts_codes))
+        except Exception as e:
+            logger.error("读取 stock_basic 失败: %s", e, exc_info=True)
+            return
 
-    # Create table if it doesn't exist
-    create_table_if_not_exists(engine, TABLE_NAME, PRO_BAR_SCHEMA)
-
-    # Fetch ts_codes dynamically from stock_basic table
-    try:
-        with engine.connect() as connection:
-            stock_basic_df = pd.read_sql("SELECT ts_code FROM stock_basic", connection)
-        ts_codes = stock_basic_df['ts_code'].tolist()
-        logger.info(f"Found {len(ts_codes)} ts_codes from stock_basic table.")
+        for i, ts_code in enumerate(ts_codes):
+            fetch_and_store_pro_bar(pro, engine, ts_code, args.start_date, args.end_date)
+            if (i + 1) % 100 == 0 or i == 0:
+                logger.info("进度: %d/%d 只股票已处理", i + 1, len(ts_codes))
     except Exception as e:
-        logger.error(f"Error fetching ts_codes from stock_basic table: {e}")
-        return
-
-    for i, ts_code in enumerate(ts_codes):
-        fetch_and_store_pro_bar(pro, engine, ts_code, args.start_date, args.end_date)
-        # Consider adding a global sleep here if Tushare has a stricter overall rate limit
-        # beyond the per-call sleep. For example, if there's a limit like 500 calls per minute.
-        # time.sleep(0.5) # Example: sleep for 0.5 seconds between each stock to further distribute calls
-
-    logger.info("Pro_bar data fetching and storage complete.")
+        logger.error("fetch_pro_bar_to_db 执行异常: %s", e, exc_info=True)
+    finally:
+        logger.info("========== fetch_pro_bar_to_db 结束 ==========")
 
 
 if __name__ == "__main__":

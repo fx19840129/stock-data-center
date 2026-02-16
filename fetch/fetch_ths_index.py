@@ -4,18 +4,14 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import pandas as pd
-import logging
 import time
 
 from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
+from utils.log_utils import get_logger
 
-# Configure logging
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Define the table name and schema for tushare_ths_index
 TABLE_NAME = 'tushare_ths_index'
@@ -33,17 +29,14 @@ def fetch_and_save_ths_index():
     """
     获取所有同花顺概念指数 (`type='N'`) 并保存到数据库。
     """
-    logger.info("开始获取并保存同花顺概念指数数据...")
+    logger.info("========== fetch_ths_index 开始 ==========")
 
     # 1. 获取 Tushare API
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token:
+    if not config.tushare_token:
         logger.error("错误：Tushare token 未设置或无效，请检查 config.py 或 .env 文件。")
         return
 
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("错误：Tushare API 初始化失败。")
         return
@@ -79,6 +72,8 @@ def fetch_and_save_ths_index():
         if engine:
             engine.dispose()
             logger.info("数据库连接已关闭。")
+    logger.info("========== fetch_ths_index 结束 ==========")
+
 
 if __name__ == "__main__":
     fetch_and_save_ths_index()

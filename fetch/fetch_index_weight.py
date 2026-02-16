@@ -6,16 +6,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import pandas as pd
 from datetime import datetime, timedelta
 import time
-import logging
-
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
 
 from utils.config import config
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 from utils.ts_utils import get_pro_api
-from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres, query_df_from_postgres
 
 # 定义数据库表名和主键
 INDEX_WEIGHT_TABLE_NAME = 'tushare_index_weight'
@@ -65,16 +62,16 @@ def fetch_all_index_weights():
     """
     获取所有指数的成分和权重，并保存到数据库。
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token:
+    logger.info("========== fetch_index_weight 开始 ==========")
+    if not config.tushare_token:
         logger.error("错误：Tushare token 未设置或无效。请检查 .env。")
+        logger.info("========== fetch_index_weight 结束 ==========")
         return
 
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("错误：Tushare API 初始化失败。请检查 Tushare token 或网络连接。")
+        logger.info("========== fetch_index_weight 结束 ==========")
         return
 
     engine = get_postgres_engine(config)
@@ -94,11 +91,13 @@ def fetch_all_index_weights():
     start_date, end_date = get_recent_trade_dates()
     if not start_date or not end_date:
         logger.error("无法获取最近交易日范围，无法查询指数成分和权重。")
+        logger.info("========== fetch_index_weight 结束 ==========")
         return
 
     index_basic_df = query_df_from_postgres("SELECT ts_code, name FROM tushare_index_basic;", engine)
     if index_basic_df.empty:
         logger.error("tushare_index_basic 表中没有获取到指数列表，请确保已运行 fetch_index_basic.py 脚本入库数据。无法获取成分和权重数据。")
+        logger.info("========== fetch_index_weight 结束 ==========")
         return
 
     total_indices = len(index_basic_df)
@@ -123,7 +122,8 @@ def fetch_all_index_weights():
         # 避免 Tushare API 频率限制
         time.sleep(sleep_interval)
 
-    logger.info("所有指数成分和权重数据获取和保存完成。")
+    logger.info("========== fetch_index_weight 结束 ==========")
+
 
 if __name__ == "__main__":
     fetch_all_index_weights()

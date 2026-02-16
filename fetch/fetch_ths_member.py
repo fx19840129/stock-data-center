@@ -1,23 +1,17 @@
 import os
 import sys
-import pandas as pd
-import time
-import logging
-from sqlalchemy import text
-
-# Configure logging
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
-
-import os
-import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+import pandas as pd
+import time
+from sqlalchemy import text
+
 from utils.config import config
+from utils.log_utils import get_logger
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
+
+logger = get_logger(__name__)
 
 # --- Configuration ---
 TABLE_NAME = 'tushare_ths_member'
@@ -77,24 +71,25 @@ def fetch_and_store_ths_member():
     Fetches THS concept member data based on existing THS index codes
     and stores them into PostgreSQL.
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token or token == 'YOUR_TUSHARE_TOKEN':
+    logger.info("========== fetch_ths_member 开始 ==========")
+    if not config.tushare_token or config.tushare_token == 'YOUR_TUSHARE_TOKEN':
         logger.error("Tushare token is not set or is invalid. Please set it in .env or config.py.")
+        logger.info("========== fetch_ths_member 结束 ==========")
         return
 
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("Tushare API initialization failed. Exiting.")
+        logger.info("========== fetch_ths_member 结束 ==========")
         return
 
     engine = init_db()
     ths_index_codes = get_ths_index_codes(engine)
 
     if not ths_index_codes:
-        logger.error(f"No THS index codes found in '{THS_INDEX_TABLE_NAME}'. Cannot fetch THS member data. Exiting.")
-        sys.exit(1) # Terminate as per requirement
+        logger.error("No THS index codes found in '%s'. Cannot fetch THS member data. Exiting.", THS_INDEX_TABLE_NAME)
+        logger.info("========== fetch_ths_member 结束 ==========")
+        sys.exit(1)
 
     logger.info(f"Starting to fetch THS member data for {len(ths_index_codes)} concept indices.")
 
@@ -117,8 +112,9 @@ def fetch_and_store_ths_member():
         except Exception as e:
             logger.error(f"Error fetching or storing THS member data for {index_code}: {e}", exc_info=True)
         
-        # Apply rate limiting
-        time.sleep(1) # Sleep for 1 second to respect API limits
+        time.sleep(1)
+    logger.info("========== fetch_ths_member 结束 ==========")
+
 
 if __name__ == "__main__":
     fetch_and_store_ths_member()

@@ -9,6 +9,9 @@ import time
 from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, query_df_from_postgres, create_table_if_not_exists, count_table_records
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 
 TABLE_NAME = "tushare_index_member_all"
 PRIMARY_KEYS = ["ts_code", "l3_code", "in_date"]
@@ -29,68 +32,58 @@ def fetch_and_print_all_index_member_all(limit_l3_codes: int = None):
     获取所有申万三级行业的成分股并保存到PostgreSQL。
     :param limit_l3_codes: 如果指定，只处理前 N 个L3行业代码。
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token:
-        print("错误：Tushare token 未设置或无效。")
+    logger.info("========== fetch_index_member_all 开始 ==========")
+    if not config.tushare_token:
+        logger.error("Tushare token 未设置或无效")
+        logger.info("========== fetch_index_member_all 结束 ==========")
         return
 
-    pro = get_pro_api(token, http_url)
-
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
-        print("错误：Tushare API 初始化失败。")
+        logger.error("Tushare API 初始化失败")
+        logger.info("========== fetch_index_member_all 结束 ==========")
         return
 
     engine = get_postgres_engine(config)
     create_table_if_not_exists(engine, TABLE_NAME, TABLE_SCHEMA)
+    logger.info("表 %s 已检查/创建", TABLE_NAME)
 
-    # 在开始获取和写入数据前，清空表中的所有数据
-    # clear_table_records(TABLE_NAME) # This should be handled by upsert, or a separate clear_table script if full refresh is desired
-    
-    print("正在从数据库获取所有申万2021年版本的三级行业分类...")
     try:
-        # 1. 从数据库获取所有申万2021年版本的三级行业代码
         query = "SELECT index_code FROM tushare_index_classify WHERE level = 'L3' AND src = 'SW2021';"
         ths_classify_df = query_df_from_postgres(query, engine)
         if ths_classify_df is None or ths_classify_df.empty:
-            print("未获取到申万三级行业分类数据，无法获取成分股。")
+            logger.error("未获取到申万三级行业分类数据，无法获取成分股")
+            logger.info("========== fetch_index_member_all 结束 ==========")
             return
-        
+
         l3_codes = ths_classify_df['index_code'].tolist()
-        
         if limit_l3_codes is not None and limit_l3_codes > 0:
             original_l3_codes_count = len(l3_codes)
             l3_codes = l3_codes[:limit_l3_codes]
-            print(f"已启用调试模式，只处理前 {len(l3_codes)} 个行业代码 (总计 {original_l3_codes_count} 个)。")
-        
-        print(f"成功获取 {len(l3_codes)} 个申万三级行业代码。")
+            logger.info("调试模式：只处理前 %d 个行业代码 (总计 %d 个)", len(l3_codes), original_l3_codes_count)
 
+        logger.info("共 %d 个申万三级行业代码待拉取", len(l3_codes))
         total_members_saved = 0
-        # 2. 遍历每个三级行业代码，获取成分股并立即保存
+
         for i, l3_code in enumerate(l3_codes):
-            print(f"({i+1}/{len(l3_codes)}) 正在获取三级行业代码 {l3_code} 的成分股...")
+            logger.debug("(%d/%d) 获取 %s 成分股", i + 1, len(l3_codes), l3_code)
             try:
-                # 为了避免请求频率过高，每次请求之间暂停一小段时间
-                time.sleep(0.5) 
+                time.sleep(0.5)
                 member_df = pro.index_member_all(l3_code=l3_code)
                 if member_df is not None and not member_df.empty:
-                    # 立即保存当前行业的数据
                     upsert_df_to_postgres(member_df, engine, TABLE_NAME, PRIMARY_KEYS)
                     total_members_saved += len(member_df)
-                    print(f"  - 成功获取并保存 {len(member_df)} 条成分股数据。")
+                    if (i + 1) % 50 == 0 or i == 0:
+                        logger.info("进度 %d/%d，已保存合计 %d 条成分股", i + 1, len(l3_codes), total_members_saved)
                 else:
-                    print(f"  - 未获取到行业代码 {l3_code} 的成分股数据。")
+                    logger.debug("行业 %s 无成分股数据", l3_code)
             except Exception as e:
-                print(f"  - 获取或保存行业代码 {l3_code} 的成分股数据失败：{e}")
-        
-        if total_members_saved > 0:
-            print(f"\n所有处理完成的申万三级行业的成分股数据总计 {total_members_saved} 条已保存。")
-        else:
-            print("未成功获取或保存任何申万三级行业的成分股数据。")
+                logger.error("获取或保存 %s 成分股失败: %s", l3_code, e, exc_info=True)
 
+        logger.info("成分股数据拉取完成，合计 %d 条", total_members_saved)
     except Exception as e:
-        print(f"获取所有申万三级行业的成分股数据失败：{e}")
+        logger.error("获取申万三级行业成分股失败: %s", e, exc_info=True)
+    logger.info("========== fetch_index_member_all 结束 ==========")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fetch Tushare index member data and save to PostgreSQL.")

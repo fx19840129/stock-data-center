@@ -6,14 +6,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import pandas as pd
 from datetime import datetime
 import time
-import logging
-
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
 
 from utils.config import config
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, create_table_if_not_exists
 
@@ -26,16 +23,13 @@ def fetch_and_save_index_classify(levels_to_fetch=['L1', 'L2', 'L3']):
     """
     获取申万2021版本的一级和二级行业分类列表，并保存到PostgreSQL。
     """
-    # Get Tushare Token and HTTP URL from config object
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token:
+    logger.info("========== fetch_index_classify 开始 ==========")
+    logger.info("拉取级别: %s", levels_to_fetch)
+    if not config.tushare_token:
         logger.error("错误：Tushare token 未设置或无效。")
         return
 
-    # Use public method to get pro_api instance
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
 
     if pro is None:
         logger.error("错误：Tushare API 初始化失败。")
@@ -69,11 +63,11 @@ def fetch_and_save_index_classify(levels_to_fetch=['L1', 'L2', 'L3']):
         except Exception as e:
             logger.error(f"获取或保存申万 {level} 级行业分类数据失败：{e}", exc_info=True)
 
-        if level != levels_to_fetch[-1]: # Don't sleep after the last fetch
-            logger.info("等待1秒以避免Tushare API频率限制...")
+        if level != levels_to_fetch[-1]:
+            logger.info("等待1秒以避免 Tushare API 频率限制")
             time.sleep(1)
 
-    logger.info("所有行业分类数据获取和入库任务完成。")
+    logger.info("========== fetch_index_classify 结束 ==========")
 
 
 if __name__ == "__main__":

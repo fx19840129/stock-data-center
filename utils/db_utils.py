@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 def get_postgres_engine(cfg: Config) -> Engine:
     """Create a SQLAlchemy engine from PostgreSQL config."""
-    connection_string = f"postgresql://{cfg.db_user}:{cfg.db_password}@{cfg.db_host}:{cfg.db_port}/{cfg.db_name}"
+    port = cfg.db_port if cfg.db_port is not None and str(cfg.db_port).strip() else "5432"
+    connection_string = f"postgresql://{cfg.db_user}:{cfg.db_password}@{cfg.db_host}:{port}/{cfg.db_name}"
     return create_engine(connection_string)
 
 

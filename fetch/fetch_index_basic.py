@@ -3,14 +3,11 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import pandas as pd
-import logging
-
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
 
 from utils.config import config
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
 
@@ -36,15 +33,12 @@ def fetch_and_upsert_index_basic_to_db():
     """
     获取所有指数基本信息，并批量入库到 PostgreSQL 数据库。
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-    # pg_config = PostgresConfig() # 获取数据库配置 - This line is removed
-
-    if not token:
+    logger.info("========== fetch_index_basic 开始 ==========")
+    if not config.tushare_token:
         logger.error("错误：Tushare token 未设置或无效。")
         return
 
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
 
     if pro is None:
         logger.error("错误：Tushare API 初始化失败。")
@@ -79,11 +73,12 @@ def fetch_and_upsert_index_basic_to_db():
         else:
             logger.warning("未获取到任何指数基本信息数据。")
     except Exception as e:
-        logger.error(f"获取或入库指数基本信息数据失败：{e}", exc_info=True)
+        logger.error("获取或入库指数基本信息数据失败：%s", e, exc_info=True)
     finally:
         if engine:
             engine.dispose()
             logger.info("数据库连接已关闭。")
+    logger.info("========== fetch_index_basic 结束 ==========")
 
 
 if __name__ == "__main__":

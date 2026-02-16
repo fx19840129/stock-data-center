@@ -1,23 +1,17 @@
 import os
 import sys
-import pandas as pd
-from datetime import datetime, timedelta
-import time
-import logging
-
-# Configure logging
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
-
-import os
-import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+import time
+import pandas as pd
+from datetime import datetime, timedelta
+
 from utils.config import config
+from utils.log_utils import get_logger
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
+
+logger = get_logger(__name__)
 
 # --- Configuration ---
 TABLE_NAME = 'tushare_index_daily'
@@ -51,14 +45,12 @@ def fetch_and_store_index_daily():
     """
     Fetches daily index data for various indices and stores them into PostgreSQL.
     """
-    token = config.tushare_token
-    http_url = config.tushare_http_url
-
-    if not token or token == 'YOUR_TUSHARE_TOKEN':
+    logger.info("========== fetch_index_daily 开始 ==========")
+    if not config.tushare_token or config.tushare_token == 'YOUR_TUSHARE_TOKEN':
         logger.error("Tushare token is not set or is invalid. Please set it in .env or config.py.")
         return
 
-    pro = get_pro_api(token, http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("Tushare API initialization failed. Exiting.")
         return
@@ -116,7 +108,9 @@ def fetch_and_store_index_daily():
             time.sleep(1) # Sleep for 1 second to respect API limits
 
     except Exception as e:
-        logger.error(f"Error fetching index basic list: {e}", exc_info=True)
+        logger.error("获取指数列表失败: %s", e, exc_info=True)
+    logger.info("========== fetch_index_daily 结束 ==========")
+
 
 if __name__ == "__main__":
     fetch_and_store_index_daily()

@@ -1,7 +1,6 @@
 import os
 import sys
 import pandas as pd
-import logging
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -10,11 +9,9 @@ from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, create_table_if_not_exists, query_df_from_postgres, count_table_records
 
-# Configure logging
-logging.basicConfig(level=logging.INFO,
-                    format='%(asctime)s - %(levelname)s - %(message)s',
-                    handlers=[logging.StreamHandler(sys.stdout)])
-logger = logging.getLogger(__name__)
+from utils.log_utils import get_logger
+
+logger = get_logger(__name__)
 
 # --- Configuration ---
 cfg = config
@@ -76,17 +73,18 @@ def fetch_stk_factor_pro_data():
     """
     Fetches stock factor data from Tushare and stores it into PostgreSQL.
     """
-    logger.info("Starting fetch_stk_factor_pro_data process...")
+    logger.info("========== fetch_stk_factor_pro 开始 ==========")
 
-    pro = get_pro_api(cfg.tushare_token, cfg.tushare_http_url)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logger.error("Failed to get Tushare PRO API. Exiting.")
         # If token is invalid, we proceed to create table structure as per requirements
         logger.info("Tushare token is invalid. Proceeding to create table structure only.")
         engine = get_postgres_engine(cfg)
         create_table_if_not_exists(engine, TABLE_NAME, STK_FACTOR_PRO_SCHEMA)
-        logger.info(f"Table '{TABLE_NAME}' created/verified with a basic schema. "
-                    "Please ensure Tushare token is valid to fetch actual data.")
+        logger.info("Table '%s' created/verified with a basic schema. "
+                    "Please ensure Tushare token is valid to fetch actual data.", TABLE_NAME)
+        logger.info("========== fetch_stk_factor_pro 结束 ==========")
         return
 
     engine = get_postgres_engine(cfg)
@@ -98,6 +96,7 @@ def fetch_stk_factor_pro_data():
     stock_basic_count = count_table_records("tushare_stock_basic", engine)
     if stock_basic_count <= 0:
         logger.warning("No data found in 'tushare_stock_basic'. Please run 'fetch_stock_basic.py' first.")
+        logger.info("========== fetch_stk_factor_pro 结束 ==========")
         return
 
     try:
@@ -105,10 +104,12 @@ def fetch_stk_factor_pro_data():
         ts_codes = stock_df['ts_code'].tolist()
         if not ts_codes:
             logger.warning("No A-share ts_codes found in 'tushare_stock_basic'. Exiting.")
+            logger.info("========== fetch_stk_factor_pro 结束 ==========")
             return
         logger.info(f"Found {len(ts_codes)} A-share stock codes to process.")
     except Exception as e:
-        logger.error(f"Error fetching ts_codes from tushare_stock_basic: {e}", exc_info=True)
+        logger.error("Error fetching ts_codes from tushare_stock_basic: %s", e, exc_info=True)
+        logger.info("========== fetch_stk_factor_pro 结束 ==========")
         return
 
     # 3. Determine start date for incremental update
@@ -201,9 +202,9 @@ def fetch_stk_factor_pro_data():
         
         upsert_df_to_postgres(df_to_upsert, engine, TABLE_NAME, PRIMARY_KEYS)
     else:
-        logger.info("No stk_factor_pro data fetched. Nothing to upsert.")
+        logger.info("未拉取到 stk_factor_pro 数据，跳过写入")
+    logger.info("========== fetch_stk_factor_pro 结束 ==========")
 
-    logger.info("fetch_stk_factor_pro_data process completed.")
 
 if __name__ == "__main__":
     fetch_stk_factor_pro_data()
