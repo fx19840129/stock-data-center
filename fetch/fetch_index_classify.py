@@ -1,26 +1,21 @@
 import argparse
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 from datetime import datetime
 import time
 import logging
 
-
-# Configure logging
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
                     handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger(__name__)
 
-# Add utils directory to sys.path
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-from ts_utils import get_pro_api
-from db_utils import get_postgres_engine, upsert_df_to_postgres, create_table_if_not_exists
-
-# Add parent directory to sys.path for config
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from config import config, PostgresConfig
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, create_table_if_not_exists
 
 # Define database table name
 TABLE_NAME = "tushare_index_classify"
@@ -47,14 +42,7 @@ def fetch_and_save_index_classify(levels_to_fetch=['L1', 'L2', 'L3']):
         return
 
     # Initialize PostgreSQL engine
-    db_config = PostgresConfig(
-        host=config.db_host,
-        port=config.db_port,
-        user=config.db_user,
-        password=config.db_password,
-        database=config.db_name
-    )
-    engine = get_postgres_engine(db_config)
+    engine = get_postgres_engine(config)
 
     # Define the schema for the tushare_index_classify table
     table_schema = f"""

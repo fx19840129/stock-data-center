@@ -1,16 +1,14 @@
-
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import logging
 import pandas as pd
 from datetime import datetime, timedelta
 
-# Add the parent directory to sys.path to allow imports from config and utils
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import config
-from utils.ts_utils import get_tushare_api
-from utils.db_utils import upsert_df_to_postgres
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -33,7 +31,7 @@ def fetch_and_upsert_moneyflow_cnt_ths(
         start_date (str, optional): Start date in YYYYMMDD format. Defaults to None.
         end_date (str, optional): End date in YYYYMMDD format. Defaults to None.
     """
-    pro = get_tushare_api()
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
     if pro is None:
         logging.error("Failed to get Tushare API. Exiting.")
         return
@@ -76,7 +74,8 @@ def fetch_and_upsert_moneyflow_cnt_ths(
         logging.info(f"Successfully fetched {len(all_df)} records.")
 
         # Upsert data to PostgreSQL
-        upsert_df_to_postgres(all_df, TABLE_NAME, PRIMARY_KEYS)
+        engine = get_postgres_engine(config)
+        upsert_df_to_postgres(all_df, engine, TABLE_NAME, PRIMARY_KEYS)
         logging.info(f"Data successfully upserted into {TABLE_NAME}.")
 
     except Exception as e:

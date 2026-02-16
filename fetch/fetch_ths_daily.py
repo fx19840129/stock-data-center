@@ -1,19 +1,17 @@
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import argparse
 import logging
 from datetime import datetime, timedelta
 
-# Add the parent directory to sys.path to import config and utils
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres
 
-import tushare as ts
-from config import TS_TOKEN
-from utils.db_utils import upsert_df_to_postgres
-from utils.logger_utils import setup_logging
-
-# Setup logging
-logger = setup_logging('fetch_ths_daily')
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
 TABLE_NAME = 'ths_daily'
 PRIMARY_KEYS = ['ts_code', 'trade_date']
@@ -28,7 +26,11 @@ def fetch_and_save_ths_daily(trade_date=None, start_date=None, end_date=None, ts
         end_date (str): End date for a date range (YYYYMMDD).
         ts_code (str): Specific Tushare code for the sector/concept.
     """
-    pro = ts.pro_api(TS_TOKEN)
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+    if pro is None:
+        logger.error("Tushare API init failed.")
+        return
+    engine = get_postgres_engine(config)
     df = None
 
     try:
@@ -52,7 +54,7 @@ def fetch_and_save_ths_daily(trade_date=None, start_date=None, end_date=None, ts
             if 'trade_date' in df.columns:
                 df['trade_date'] = df['trade_date'].apply(lambda x: datetime.strptime(x, '%Y%m%d').date() if isinstance(x, str) else x)
             
-            upsert_df_to_postgres(df, TABLE_NAME, PRIMARY_KEYS)
+            upsert_df_to_postgres(df, engine, TABLE_NAME, PRIMARY_KEYS)
             logger.info(f"Successfully upserted {len(df)} records into {TABLE_NAME}.")
         else:
             logger.info("No data fetched from Tushare for ths_daily with the given parameters.")

@@ -4,10 +4,9 @@ import pandas as pd
 import logging
 from datetime import datetime, timedelta
 
-# Add parent directory to sys.path to import config and utils
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from config import Config
+from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, create_table_if_not_exists, query_df_from_postgres, count_table_records
 
@@ -18,7 +17,7 @@ logging.basicConfig(level=logging.INFO,
 logger = logging.getLogger(__name__)
 
 # --- Configuration ---
-cfg = Config()
+cfg = config
 
 # --- Database Table Definition ---
 TABLE_NAME = "tushare_stk_factor_pro"

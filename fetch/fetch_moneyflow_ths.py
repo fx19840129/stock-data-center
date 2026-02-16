@@ -1,24 +1,18 @@
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-import tushare as ts
 import pandas as pd
 from datetime import datetime, timedelta
 import logging
-import sys
-import os
 
-# Add parent directory to path to import config and utils
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres
 
-from config import TUSHARE_TOKEN, POSTGRES_CONFIG
-from utils.db_utils import upsert_df_to_postgres
-
-# Setup logging
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
                     handlers=[logging.StreamHandler()])
-
-# Initialize Tushare
-pro = ts.pro_api(TUSHARE_TOKEN)
 
 def fetch_and_save_moneyflow_ths(trade_date=None, ts_code=None, start_date=None, end_date=None):
     """
@@ -30,6 +24,11 @@ def fetch_and_save_moneyflow_ths(trade_date=None, ts_code=None, start_date=None,
         start_date (str): Start date (YYYYMMDD) for a date range.
         end_date (str): End date (YYYYMMDD) for a date range.
     """
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+    if pro is None:
+        logging.error("Tushare API init failed.")
+        return
+    engine = get_postgres_engine(config)
     table_name = 'moneyflow_ths'
     primary_keys = ['ts_code', 'trade_date']
     all_data = pd.DataFrame()
@@ -90,7 +89,7 @@ def fetch_and_save_moneyflow_ths(trade_date=None, ts_code=None, start_date=None,
 
         logging.info(f"Total records to upsert: {len(all_data)}")
         try:
-            upsert_df_to_postgres(all_data, table_name, primary_keys, POSTGRES_CONFIG)
+            upsert_df_to_postgres(all_data, engine, table_name, primary_keys)
             logging.info(f"Successfully upserted {len(all_data)} records into {table_name}.")
         except Exception as e:
             logging.error(f"Error upserting data into PostgreSQL table {table_name}: {e}")

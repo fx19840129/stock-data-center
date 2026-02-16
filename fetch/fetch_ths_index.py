@@ -1,17 +1,15 @@
-# projects/stock-data-center/fetch_data/fetch_ths_index.py
+# projects/stock-data-center/fetch/fetch_ths_index.py
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 import logging
 import time
 
-# Add parent directory to sys.path to import config and utils
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-
-from config import PostgresConfig, config
-from ts_utils import get_pro_api
-from db_utils import get_postgres_engine, ensure_database_exists, create_table_if_not_exists, upsert_df_to_postgres
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
 
 # Configure logging
 logging.basicConfig(level=logging.INFO,
@@ -51,12 +49,7 @@ def fetch_and_save_ths_index():
         return
 
     # 2. 初始化数据库连接
-    pg_config = PostgresConfig()
-    if not ensure_database_exists(pg_config):
-        logger.error(f"数据库 '{pg_config.database}' 不存在且创建失败。")
-        return
-
-    engine = get_postgres_engine(pg_config)
+    engine = get_postgres_engine(config)
     try:
         # 3. 确保表存在
         create_table_if_not_exists(engine, TABLE_NAME, TABLE_SCHEMA)

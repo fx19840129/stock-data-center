@@ -11,13 +11,13 @@ logging.basicConfig(level=logging.INFO,
                     handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger(__name__)
 
-# Add parent directories to sys.path to import config and db_utils
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from ts_utils import get_pro_api
-from config import config, PostgresConfig
-from db_utils import ensure_database_exists, create_table_if_not_exists, get_postgres_engine, upsert_df_to_postgres
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
 
 # --- Configuration ---
 TABLE_NAME = 'tushare_index_daily'
@@ -43,12 +43,7 @@ CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
 
 def init_db():
     """Initializes the database and returns the SQLAlchemy engine."""
-    pg_config = PostgresConfig()
-    if not ensure_database_exists(pg_config):
-        logger.error("Failed to ensure database exists. Exiting.")
-        sys.exit(1)
-    
-    engine = get_postgres_engine(pg_config)
+    engine = get_postgres_engine(config)
     create_table_if_not_exists(engine, TABLE_NAME, TABLE_SCHEMA)
     return engine
 

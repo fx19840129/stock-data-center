@@ -1,19 +1,16 @@
-# projects/stock-data-center/fetch_data/fetch_moneyflow_ind_ths.py
+# projects/stock-data-center/fetch/fetch_moneyflow_ind_ths.py
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 from datetime import datetime, timedelta
 import logging
 import time
 
-# 假设 ts_utils.py 和 db_utils.py 在项目的 utils 目录下
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-from ts_utils import get_pro_api
-from db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
-
-# 从 config 模块导入配置
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from config import config, PostgresConfig
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
 
 # 配置日志
 logging.basicConfig(level=logging.INFO,
@@ -91,14 +88,7 @@ def fetch_and_save_moneyflow_ind_ths():
         return
     
     # 数据库初始化
-    db_config = PostgresConfig(
-        host=config.pg_host,
-        port=config.pg_port,
-        user=config.pg_user,
-        password=config.pg_password,
-        database=config.pg_database
-    )
-    engine = get_postgres_engine(db_config)
+    engine = get_postgres_engine(config)
     
     try:
         # 确保表存在

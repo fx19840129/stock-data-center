@@ -2,9 +2,8 @@ import os
 import sys
 import pandas as pd
 from sqlalchemy import create_engine, text, inspect
-# Add parent directory to sys.path to import config
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from config import config
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from utils.config import config
 from utils.db_utils import get_postgres_engine
 
 def check_table_data(table_name):

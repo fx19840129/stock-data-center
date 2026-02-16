@@ -1,37 +1,29 @@
 import argparse
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 import time
-from db_utils import get_postgres_engine, upsert_df_to_postgres, query_df_from_postgres, create_table_if_not_exists, count_table_records
 
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres, query_df_from_postgres, create_table_if_not_exists, count_table_records
 
-# 假设 ts_utils.py 在项目的 utils 目录下
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-from ts_utils import get_pro_api
-
-# 从 config 模块导入配置
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from config import config, PostgresConfig
-
-# 定义数据库表名
 TABLE_NAME = "tushare_index_member_all"
-# 定义主键，用于Upsert (股票代码 + 三级行业代码 + 进入日期)
 PRIMARY_KEYS = ["ts_code", "l3_code", "in_date"]
+TABLE_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
+    ts_code VARCHAR(20) NOT NULL,
+    name VARCHAR(255),
+    l3_code VARCHAR(20) NOT NULL,
+    in_date VARCHAR(10) NOT NULL,
+    out_date VARCHAR(10),
+    is_new INT,
+    PRIMARY KEY (ts_code, l3_code, in_date)
+);
+"""
 
-    # Define the schema for the tushare_index_member_all table
-    table_schema = f"""
-    CREATE TABLE IF NOT EXISTS {TABLE_NAME} (
-        ts_code VARCHAR(20) NOT NULL,
-        name VARCHAR(255),
-        l3_code VARCHAR(20) NOT NULL,
-        in_date VARCHAR(10) NOT NULL,
-        out_date VARCHAR(10),
-        is_new INT,
-        PRIMARY KEY (ts_code, l3_code, in_date)
-    );
-    """
-    create_table_if_not_exists(engine, TABLE_NAME, table_schema)
 def fetch_and_print_all_index_member_all(limit_l3_codes: int = None):
     """
     获取所有申万三级行业的成分股并保存到PostgreSQL。
@@ -49,16 +41,10 @@ def fetch_and_print_all_index_member_all(limit_l3_codes: int = None):
     if pro is None:
         print("错误：Tushare API 初始化失败。")
         return
-    
-    db_config = PostgresConfig(
-        host=config.db_host,
-        port=config.db_port,
-        user=config.db_user,
-        password=config.db_password,
-        database=config.db_name
-    )
-    engine = get_postgres_engine(db_config)
-    
+
+    engine = get_postgres_engine(config)
+    create_table_if_not_exists(engine, TABLE_NAME, TABLE_SCHEMA)
+
     # 在开始获取和写入数据前，清空表中的所有数据
     # clear_table_records(TABLE_NAME) # This should be handled by upsert, or a separate clear_table script if full refresh is desired
     
@@ -113,16 +99,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     fetch_and_print_all_index_member_all(limit_l3_codes=args.limit_l3_codes)
-    # 添加验证步骤
-    time.sleep(1) # 等待一小会儿确保事务提交
-    db_config = PostgresConfig(
-        host=config.db_host,
-        port=config.db_port,
-        user=config.db_user,
-        password=config.db_password,
-        database=config.db_name
-    )
-    engine = get_postgres_engine(db_config)
+    time.sleep(1)
+    engine = get_postgres_engine(config)
     total_records = count_table_records(TABLE_NAME, engine)
     if total_records != -1:
         print(f"\n数据库表 {TABLE_NAME} 中当前共有 {total_records} 条记录。")

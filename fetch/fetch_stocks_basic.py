@@ -8,12 +8,15 @@ Features:
 3. Uses Upsert (On Conflict Update) to maintain data integrity.
 4. Auto-creates table with proper schema.
 """
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import time
 import pandas as pd
 import numpy as np
 from sqlalchemy.dialects.postgresql import insert
-from config import config
+from utils.config import config
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 from utils.ts_utils import get_pro_api
 

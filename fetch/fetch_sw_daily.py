@@ -1,18 +1,15 @@
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 from datetime import datetime, timedelta
 from sqlalchemy import create_engine, text
 import time
 from psycopg2.extras import execute_values
 
-# 假设 ts_utils.py 在项目的 utils 目录下
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-from ts_utils import get_pro_api
-
-# 从 config 模块导入配置
-sys.path.append(os.path.join(os.path.dirname(__file__), '..')) # 添加上一级目录到path
-from config import config
+from utils.config import config
+from utils.ts_utils import get_pro_api
 
 # 定义数据库表名
 TABLE_NAME = "tushare_sw_daily"

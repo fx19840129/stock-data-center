@@ -3,9 +3,8 @@ import sys
 from sqlalchemy import create_engine, text, Table, MetaData, Column, String, Float
 from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.postgresql import insert
-# Add parent directory to sys.path to import config
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from config import Config
+
+from .config import Config
 import pandas as pd
 import logging
 import sys

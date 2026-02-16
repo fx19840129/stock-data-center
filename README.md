@@ -24,6 +24,188 @@
 *   **灵活的 Tushare API 客户端**：使用一个工具模块 (`ts_utils`) 初始化 Tushare Pro API，允许自定义 HTTP URL（例如，用于代理或私有部署）和安全的令牌管理。
 *   **策略文档**：包含 `docs/strategies` 目录，用于存放各种股票交易策略（例如，“一阳穿多线”、“量价齐升突破”、“均值回归布林带”），这些策略可以利用收集到的数据。
 
+## 工具类 (utils) 使用说明
+
+项目在 `utils/` 下提供两类工具：**Tushare API 客户端**（`ts_utils`）和 **PostgreSQL 数据库操作**（`db_utils`）。所有抓取脚本均依赖这两类工具，开发新脚本时建议统一使用，以保持风格一致并减少重复代码。
+
+### 1. ts_utils — Tushare Pro 客户端
+
+| 方法 | 说明 |
+|------|------|
+| `get_pro_api(token, http_url=None)` | 初始化并返回 Tushare Pro API 实例；支持自定义 HTTP 地址（代理/私有部署）。 |
+
+**参数**
+
+- `token`：Tushare Pro Token（必填）。可从 `config.tushare_token` 或环境变量 `TUSHARE_TOKEN` 读取。
+- `http_url`：可选。自定义 API 请求地址，不传则使用 Tushare 默认地址。
+
+**返回值**：成功返回 `tushare.pro.client.DataApi` 实例，失败返回 `None`。
+
+**使用示例**
+
+```python
+from utils.config import config
+from utils.ts_utils import get_pro_api
+
+# 使用 config 中的 token 与自定义 URL（推荐）
+pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+if pro is None:
+    raise RuntimeError("Tushare API 初始化失败")
+
+# 调用任意 Tushare 接口
+df = pro.trade_cal(exchange='SSE', start_date='20240101', end_date='20241231')
+df_basic = pro.stock_basic(exchange='', list_status='L', fields='ts_code,symbol,name')
+```
+
+---
+
+### 2. db_utils — PostgreSQL 数据库工具
+
+所有函数均需传入 SQLAlchemy 的 `Engine`，可通过 `get_postgres_engine(config)` 获取。
+
+#### 2.1 连接与引擎
+
+| 方法 | 说明 |
+|------|------|
+| `get_postgres_engine(cfg)` | 根据配置创建 PostgreSQL 的 SQLAlchemy Engine。 |
+
+**使用示例**
+
+```python
+from utils.config import config
+from utils.db_utils import get_postgres_engine
+
+engine = get_postgres_engine(config)
+# 后续所有 db_utils 函数均传入此 engine
+```
+
+#### 2.2 表结构管理
+
+| 方法 | 说明 |
+|------|------|
+| `create_table_if_not_exists(engine, table_name, schema, new_columns=None)` | 若表不存在则用给定 DDL 建表；若表已存在且提供 `new_columns`，则对表追加新列。 |
+| `alter_table_add_columns_if_not_exists(engine, table_name, columns)` | 对已存在的表按需添加列；`columns` 为 `{列名: 类型}`，如 `{'col': 'DECIMAL(20, 4)'}`。 |
+
+**参数说明**
+
+- `schema`：完整的 `CREATE TABLE ...` SQL 字符串。
+- `new_columns`：可选，形如 `{'column_name': 'DECIMAL(20, 4)'}`，表已存在时追加这些列。
+
+**使用示例**
+
+```python
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists
+
+engine = get_postgres_engine(config)
+ddl = """
+CREATE TABLE my_table (
+    ts_code VARCHAR(20),
+    trade_date DATE,
+    close DECIMAL(20, 4),
+    PRIMARY KEY (ts_code, trade_date)
+);
+"""
+create_table_if_not_exists(engine, "my_table", ddl)
+# 若后续 API 返回新字段，可追加列
+create_table_if_not_exists(engine, "my_table", ddl, new_columns={"pct_chg": "DECIMAL(20, 4)"})
+```
+
+#### 2.3 数据写入与更新 (UPSERT)
+
+| 方法 | 说明 |
+|------|------|
+| `upsert_df_to_postgres(df, engine, table_name, primary_keys)` | 将 DataFrame 以「主键冲突则更新」方式写入指定表。 |
+
+**参数说明**
+
+- `df`：待写入的 pandas DataFrame，列名需与表结构一致。
+- `table_name`：目标表名。
+- `primary_keys`：主键列名列表，如 `['ts_code', 'trade_date']`。冲突时按这些列更新其余列。
+
+**注意**：表必须已存在且可被 SQLAlchemy 反射（如通过 `create_table_if_not_exists` 先建表）。空 DataFrame 会直接跳过写入。
+
+**使用示例**
+
+```python
+import pandas as pd
+from utils.db_utils import get_postgres_engine, upsert_df_to_postgres
+
+engine = get_postgres_engine(config)
+df = pd.DataFrame([{"ts_code": "000001.SZ", "trade_date": "2024-01-15", "close": 10.5}])
+upsert_df_to_postgres(df, engine, "stocks_daily", primary_keys=["ts_code", "trade_date"])
+```
+
+#### 2.4 查询与统计
+
+| 方法 | 说明 |
+|------|------|
+| `query_df_from_postgres(query, engine)` | 执行任意 SQL 查询，返回 pandas DataFrame；异常时返回空 DataFrame。 |
+| `count_table_records(table_name, engine)` | 返回指定表的行数；异常时返回 `-1`。 |
+
+**使用示例**
+
+```python
+from utils.db_utils import get_postgres_engine, query_df_from_postgres, count_table_records
+
+engine = get_postgres_engine(config)
+
+# 自定义查询
+df = query_df_from_postgres(
+    "SELECT ts_code, trade_date, close FROM stocks_daily WHERE trade_date >= '2024-01-01'",
+    engine
+)
+
+# 表行数
+n = count_table_records("stock_basic", engine)
+```
+
+---
+
+### 3. 典型流程：从配置到拉数入库
+
+新写一个「拉 Tushare 数据并入库」的脚本时，可按以下步骤使用工具类：
+
+1. **加载配置与客户端**：用 `config` + `get_pro_api` 得到 `pro`。
+2. **建库连接**：用 `get_postgres_engine(config)` 得到 `engine`。
+3. **建表（若需要）**：用 `create_table_if_not_exists(engine, table_name, schema, new_columns)` 保证表存在。
+4. **拉取数据**：用 `pro.xxx()` 得到 DataFrame，必要时做列名、类型、空值处理。
+5. **写入/更新**：用 `upsert_df_to_postgres(df, engine, table_name, primary_keys)` 写入。
+6. **如需续传或判断范围**：用 `query_df_from_postgres` 查已有数据（如每个 `ts_code` 的最大 `trade_date`），或用 `count_table_records` 做简单统计。
+
+**完整示例（片段）**
+
+```python
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import (
+    get_postgres_engine,
+    create_table_if_not_exists,
+    upsert_df_to_postgres,
+    query_df_from_postgres,
+)
+
+def main():
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
+    engine = get_postgres_engine(config)
+
+    # 建表
+    create_table_if_not_exists(engine, "example_table", "CREATE TABLE example_table (...)")
+
+    # 拉数据
+    df = pro.some_api(...)
+
+    # 入库
+    upsert_df_to_postgres(df, engine, "example_table", primary_keys=["id"])
+```
+
+**导入约定**：在项目根目录或已把项目根加入 `sys.path` 的情况下，使用 `from utils.ts_utils import get_pro_api` 和 `from utils.db_utils import ...`；若在子目录（如 `fetch_data/`）中运行，需先 `sys.path.append` 项目根再导入，或使用相对包路径（若项目以包形式运行）。
+
+---
+
 ## 数据结构 (Data Schema)
 
 系统在 PostgreSQL 数据库中填充多个表。关键表包括：
@@ -114,56 +296,82 @@
 | `is_open`     | `INT`         | 是否交易日（1：是，0：否）                     |
 | `pretrade_date`| `VARCHAR(8)`  | 上一个交易日（YYYYMMDD）                       |
 
-*(注意：其他指数相关表可能由 `fetch_data` 中的特定抓取脚本创建。它们的模式通常会反映相应的 Tushare Pro API 提供的数据字段。)*
+*(注意：其他指数相关表由 `fetch/` 目录下的抓取脚本创建，表结构对应 Tushare Pro API 返回字段。)*
 
 ## 设置与配置
 
 1.  **Tushare Pro 账户**：注册 Tushare Pro 账户并获取您的 API Token。
-2.  **PostgreSQL 数据库**：确保您有一个正在运行的 PostgreSQL 实例，并且可以从运行脚本的地方访问。
-3.  **环境变量**：在项目根目录（与 `config.py` 同级）创建 `.env` 文件，用于存储您的敏感凭据。
+2.  **PostgreSQL 数据库**：确保您有一个正在运行的 PostgreSQL 实例，并且可从运行脚本的环境访问。
+3.  **环境变量**：在**项目根目录**创建 `.env` 文件，用于存储敏感凭据。配置由 `utils/config.py` 加载（配置已统一放在 `utils/` 下）。
     ```
     TUSHARE_TOKEN=your_tushare_pro_token_here
+    TS_HTTP_URL=          # 可选，自定义 Tushare API 地址
     DB_USER=your_db_username
     DB_PASSWORD=your_db_password
-    DB_HOST=your_db_host (e.g., localhost or IP address)
+    DB_HOST=your_db_host
     DB_PORT=5432
-    DB_NAME=your_database_name (e.g., stock_db)
+    DB_NAME=your_database_name
     ```
-    `config.py` 模块将自动加载这些变量。
 4.  **依赖项**：安装所需的 Python 库。建议在安装必要的包后，使用 `pip freeze > requirements.txt` 创建 `requirements.txt` 文件，然后使用 `pip install -r requirements.txt` 进行安装。主要依赖项包括 `pandas`, `sqlalchemy`, `psycopg2-binary`, `tushare`, `python-dotenv`, `numpy`。
 
 ## 使用方法
 
 请确保您的 `.env` 文件配置正确，并且已安装所有依赖项。
 
-1.  **抓取交易日历数据**：
-    ```bash
-    python fetch_trade_cal.py
-    ```
-    此脚本将把从 1990 年到未来一年的交易日历信息填充到 `trade_cal` 表中。
+所有**下载脚本**均位于 **`fetch/`** 目录下，请在项目根目录执行：
 
+1.  **抓取交易日历**：
+    ```bash
+    python fetch/fetch_trade_cal.py
+    ```
 2.  **抓取股票基础信息**：
     ```bash
-    python fetch_stocks_basic.py
+    python fetch/fetch_stocks_basic.py
     ```
-    此脚本将把所有上市状态的股票基础数据填充到 `stock_basic` 表中。
-
-3.  **抓取股票日线数据**：
+3.  **抓取股票日线及技术指标**：
     ```bash
-    python fetch_stocks_daily.py --start-date YYYYMMDD [--end-date YYYYMMDD] [--dangerously-skip-permissions]
+    python fetch/fetch_stocks_daily.py --start-date YYYYMMDD [--end-date YYYYMMDD] [--dangerously-skip-permissions]
     ```
-    将 `YYYYMMDD` 替换为您想要的开始和结束日期（例如，`20230101`）。`--dangerously-skip-permissions` 标志是脚本内部的安全机制，目前在某些上下文中需要执行。此脚本将抓取日线数据，计算各种技术指标，并将其存储在 `stocks_daily` 表中。
-
-4.  **抓取指数及其他数据**：
-    `fetch_data/` 目录中的脚本可以类似地运行。例如，抓取基础指数信息：
+4.  **抓取指数、资金流向、pro_bar 等**：在 `fetch/` 下运行对应脚本，例如：
     ```bash
-    python fetch_data/fetch_index_basic.py
+    python fetch/fetch_index_basic.py
+    python fetch/fetch_pro_bar_to_db.py --start-date YYYYMMDD
     ```
-    请查阅各个脚本文件以获取具体的参数和使用详情。
+    更多脚本与用法见 [docs/python_scripts_inventory.md](docs/python_scripts_inventory.md)。
 
 ## 项目结构
 
-有关项目目录结构、核心模块、其功能和接口的详细说明，请参阅 `Project_Structure.md` 文档。
+- **配置**：`utils/config.py` 从项目根目录的 `.env` 加载配置（Tushare、PostgreSQL），供全项目使用。
+- **工具类**：`utils/` 提供 Tushare 客户端（`ts_utils`）与 PostgreSQL 操作（`db_utils`），**使用方式见上文 [工具类 (utils) 使用说明](#工具类-utils-使用说明)**。
+- **下载脚本**：所有数据抓取脚本统一放在 **`fetch/`** 目录下（交易日历、股票基础、日线、指数、资金流向、pro_bar 等）。
+- **Python 脚本清单**：路径、用途、Tushare 接口与入库表见 **[docs/python_scripts_inventory.md](docs/python_scripts_inventory.md)**。
+- 更多目录与接口说明见 `Project_Structure.md`。
+
+## Tushare 接口与脚本映射
+
+下表记录 Tushare 官方文档 `doc_id` 与项目 **`fetch/`** 目录下脚本的对应关系，便于对照官方文档与实现。完整版见 **[docs/interface_mapping/tushare_doc_id_mapping.md](docs/interface_mapping/tushare_doc_id_mapping.md)**。
+
+| doc_id | Tushare 接口 | 官方文档 | 项目脚本（fetch/） |
+|--------|--------------|----------|---------------------|
+| 94 | `index_basic` 指数基本信息 | [doc_id=94](https://tushare.pro/document/2?doc_id=94) | `fetch_index_basic.py`；`fetch_index_weight.py`（读指数列表） |
+| 96 | `index_weight` 指数成分和权重 | [doc_id=96](https://tushare.pro/document/2?doc_id=96) | `fetch_index_weight.py` |
+| 95 | `index_daily` 指数日线行情 | [doc_id=95](https://tushare.pro/document/2?doc_id=95) | `fetch_index_daily.py` |
+| 335 | `index_member_all` 申万行业成分构成 | [doc_id=335](https://tushare.pro/document/2?doc_id=335) | `fetch_index_member_all.py` |
+| 181 | `index_classify` 申万行业分类 | [doc_id=181](https://tushare.pro/document/2?doc_id=181) | `fetch_index_classify.py` |
+| 327 | `sw_daily` 申万行业日线 | [doc_id=327](https://tushare.pro/document/2?doc_id=327) | `fetch_sw_daily.py` |
+| 348 | `moneyflow_ths` 个股资金流向(THS) | [doc_id=348](https://tushare.pro/document/2?doc_id=348) | `fetch_moneyflow_ths.py` |
+| 371 | `moneyflow_cnt_ths` 同花顺概念板块资金流向 | [doc_id=371](https://tushare.pro/document/2?doc_id=371) | `fetch_moneyflow_cnt_ths.py` |
+| 343 | `moneyflow_ind_ths` 同花顺行业资金流向 | [doc_id=343](https://tushare.pro/document/2?doc_id=343) | `fetch_moneyflow_ind_ths.py` |
+| 259 | `ths_index` 同花顺概念和行业指数 | [doc_id=259](https://tushare.pro/document/2?doc_id=259) | `fetch_ths_index.py` |
+| 260 | `ths_daily` 同花顺板块指数行情 | [doc_id=260](https://tushare.pro/document/2?doc_id=260) | `fetch_ths_daily.py` |
+| 261 | `ths_member` 同花顺概念板块成分 | [doc_id=261](https://tushare.pro/document/2?doc_id=261) | `fetch_ths_member.py` |
+
+**说明**：`fetch_index_weight.py` 的指数列表从数据库表读取，不直接调 Tushare `index_basic`。新增或变更接口脚本时，须同步更新上表及 **docs/interface_mapping/tushare_doc_id_mapping.md**。
+
+## 文档规范
+
+- **需求文档**：所有需求文档（含功能需求、优化需求、数据入库需求等）必须放在 **`docs/requirements`** 目录下，不得放在其他路径。新增或生成的需求文档请统一置于该目录，便于管理与查阅。
+- **Tushare 接口映射**：**每开发或修改一个 Tushare 接口脚本，都必须同步更新** [docs/interface_mapping/tushare_doc_id_mapping.md](docs/interface_mapping/tushare_doc_id_mapping.md) **以及本 README 中的「[Tushare 接口与脚本映射](#tushare-接口与脚本映射)」**，保证 doc_id、接口名与 `fetch/` 下脚本的对应关系准确可查。
 
 ## 贡献
 

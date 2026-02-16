@@ -1,25 +1,21 @@
-# projects/stock-data-center/fetch_data/fetch_index_weight.py
+# projects/stock-data-center/fetch/fetch_index_weight.py
 import os
 import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pandas as pd
 from datetime import datetime, timedelta
 import time
 import logging
 
-# 配置日志
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
                     handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger(__name__)
 
-# 假设 ts_utils.py 和 db_utils.py 在项目的 utils 目录下
-sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'utils'))
-from ts_utils import get_pro_api
-from db_utils import get_postgres_engine, create_table_if_not_exists, ensure_database_exists, upsert_df_to_postgres
-
-# 从 config 模块导入配置
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from config import config
+from utils.config import config
+from utils.ts_utils import get_pro_api
+from utils.db_utils import get_postgres_engine, create_table_if_not_exists, upsert_df_to_postgres
 
 # 定义数据库表名和主键
 INDEX_WEIGHT_TABLE_NAME = 'tushare_index_weight'
@@ -71,10 +67,9 @@ def fetch_all_index_weights():
     """
     token = config.tushare_token
     http_url = config.tushare_http_url
-    db_config = config.postgres_config
 
     if not token:
-        logger.error("错误：Tushare token 未设置或无效。请检查 config.py。")
+        logger.error("错误：Tushare token 未设置或无效。请检查 .env。")
         return
 
     pro = get_pro_api(token, http_url)
@@ -82,12 +77,7 @@ def fetch_all_index_weights():
         logger.error("错误：Tushare API 初始化失败。请检查 Tushare token 或网络连接。")
         return
 
-    engine = get_postgres_engine(db_config)
-    
-    # 确保数据库存在
-    if not ensure_database_exists(db_config):
-        logger.error("数据库初始化失败，无法继续。请检查 PostgreSQL 配置。")
-        return
+    engine = get_postgres_engine(config)
 
     # 创建或检查指数权重表
     index_weight_table_schema = f"""

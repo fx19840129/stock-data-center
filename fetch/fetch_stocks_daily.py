@@ -7,13 +7,15 @@ Implements:
 - Robust DB upsert (handling SQLAlchemy 2.0 & NaNs).
 - Daily batching to respect Tushare 5000-limit.
 """
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import argparse
-import sys
 import time
 from datetime import datetime, timedelta
 
-from config import config
+from utils.config import config
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 from utils.ts_utils import get_pro_api
 import pandas as pd

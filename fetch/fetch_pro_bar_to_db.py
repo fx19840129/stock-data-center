@@ -1,3 +1,7 @@
+import os
+import sys
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import argparse
 import datetime
 import time
@@ -9,8 +13,7 @@ from sqlalchemy.dialects import postgresql
 import tushare as ts
 import numpy as np
 
-# Import real config and utils
-from config import config
+from utils.config import config
 from utils.ts_utils import get_pro_api
 from utils.db_utils import get_postgres_engine, create_table_if_not_exists
 
@@ -182,10 +185,10 @@ def main():
 
     # Initialize Tushare API
     ts.set_token(config.TUSHARE_TOKEN)
-    pro = get_pro_api() # This now uses the ts_utils.py function which internally calls ts.pro_api()
+    pro = get_pro_api(config.tushare_token, config.tushare_http_url)
 
     # Initialize Database Engine
-    engine = get_postgres_engine()
+    engine = get_postgres_engine(config)
 
     # Create table if it doesn't exist
     create_table_if_not_exists(engine, TABLE_NAME, PRO_BAR_SCHEMA)
