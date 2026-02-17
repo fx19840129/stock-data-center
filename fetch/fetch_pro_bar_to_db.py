@@ -41,6 +41,48 @@ PRO_BAR_SCHEMA = [
 ]
 
 
+def generate_pro_bar_ddl(table_name, schema_columns):
+    """
+    Generates a SQL DDL 'CREATE TABLE IF NOT EXISTS' statement from a list of SQLAlchemy Column objects.
+    """
+    column_defs = []
+    pk_columns = []
+    for col in schema_columns:
+        col_name = col.name
+        col_type = ""
+        if isinstance(col.type, String):
+            col_type = f"VARCHAR({col.type.length})"
+        elif isinstance(col.type, Date):
+            col_type = "DATE"
+        elif isinstance(col.type, Numeric):
+            precision = col.type.precision if col.type.precision is not None else 20
+            scale = col.type.scale if col.type.scale is not None else 4
+            col_type = f"NUMERIC({precision}, {scale})"
+        else:
+            logger.warning(f"Using VARCHAR(255) as fallback for unhandled SQLAlchemy column type: {type(col.type)} for column {col_name}")
+            col_type = "VARCHAR(255)"
+
+        column_def = f'"{col_name}" {col_type}'
+        if col.primary_key:
+            pk_columns.append(f'"{col_name}"')
+            column_def += " NOT NULL"
+
+        column_defs.append(column_def)
+
+    pk_constraint_str = ""
+    if pk_columns:
+        pk_constraint_str = f",\n    PRIMARY KEY ({', '.join(pk_columns)})"
+
+    column_defs_str = ",\n    ".join(column_defs)
+
+    ddl = f"""
+CREATE TABLE IF NOT EXISTS {table_name} (
+    {column_defs_str}
+    {pk_constraint_str}
+);
+"""
+    return ddl
+
 def upsert_df_to_db(df, engine, table_name, primary_keys):
     """
     Performs an upsert operation for a Pandas DataFrame into a PostgreSQL table.
@@ -67,7 +109,7 @@ def upsert_df_to_db(df, engine, table_name, primary_keys):
     # Construct the DO UPDATE SET part
     if update_cols:
         update_set = ", ".join([f'"{c}" = EXCLUDED."{c}"' for c in update_cols])
-        on_conflict_do_update = f"ON CONFLICT ({conflict_target}) DO UPDATE SET {update_set}"
+        on_conflict_do_update = "ON CONFLICT ({}) DO UPDATE SET {}".format(conflict_target, update_set)
     else:
         # If no non-primary key columns to update, just do nothing
         on_conflict_do_update = f"ON CONFLICT ({conflict_target}) DO NOTHING"
@@ -189,12 +231,14 @@ def main():
             return
         engine = get_postgres_engine(config)
         logger.info("数据库连接已建立")
+        
+        # Pass the PRO_BAR_SCHEMA (list of Column objects) directly
         create_table_if_not_exists(engine, TABLE_NAME, PRO_BAR_SCHEMA)
         logger.info("表 %s 已检查/创建", TABLE_NAME)
 
         try:
             with engine.connect() as connection:
-                stock_basic_df = pd.read_sql("SELECT ts_code FROM stock_basic", connection)
+                stock_basic_df = pd.read_sql("SELECT ts_code FROM public.stock_basic", connection)
             ts_codes = stock_basic_df['ts_code'].tolist()
             logger.info("从 stock_basic 读取 %d 只股票", len(ts_codes))
         except Exception as e:

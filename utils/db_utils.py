@@ -1,6 +1,6 @@
 import os
 import sys
-from sqlalchemy import create_engine, text, Table, MetaData, Column, String, Float
+from sqlalchemy import create_engine, text, Table, MetaData, Column, String, Float, Date, Numeric, Integer, Boolean
 from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.postgresql import insert
 
@@ -14,6 +14,50 @@ logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s',
                     handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger(__name__)
+
+
+def _generate_ddl_from_columns(table_name: str, columns_list: list) -> str:
+    """
+    Generates a PostgreSQL CREATE TABLE IF NOT EXISTS DDL string from a list of SQLAlchemy Column objects.
+    """
+    column_defs = []
+    primary_keys = []
+
+    for col in columns_list:
+        col_type = col.type
+        pg_type = ""
+
+        if isinstance(col_type, String):
+            pg_type = f"VARCHAR({col_type.length})" if col_type.length else "TEXT"
+        elif isinstance(col_type, Date):
+            pg_type = "DATE"
+        elif isinstance(col_type, Numeric):
+            pg_type = f"NUMERIC({col_type.precision}, {col_type.scale})" if col_type.precision is not None else "NUMERIC"
+        elif isinstance(col_type, Integer):
+            pg_type = "INTEGER"
+        elif isinstance(col_type, Float):
+            pg_type = "DOUBLE PRECISION" # PostgreSQL's equivalent for general float
+        elif isinstance(col_type, Boolean):
+            pg_type = "BOOLEAN"
+        else:
+            # Fallback for other types or custom types, try to get a string representation
+            pg_type = str(col_type).upper()
+
+        column_def = f"{col.name} {pg_type}"
+        if not col.nullable:
+            column_def += " NOT NULL"
+        
+        column_defs.append(column_def)
+
+        if col.primary_key:
+            primary_keys.append(col.name)
+    
+    ddl = f"CREATE TABLE IF NOT EXISTS {table_name} (\n    "
+    ddl += ",\n    ".join(column_defs)
+    if primary_keys:
+        ddl += f",\n    PRIMARY KEY ({', '.join(primary_keys)})"
+    ddl += "\n);"
+    return ddl
 
 
 def get_postgres_engine(cfg: Config) -> Engine:
@@ -46,23 +90,36 @@ def alter_table_add_columns_if_not_exists(engine: Engine, table_name: str, colum
         conn.commit()
 
 
-def create_table_if_not_exists(engine: Engine, table_name: str, schema: str, new_columns: dict = None) -> None:
+def create_table_if_not_exists(engine: Engine, table_name: str, schema: [str, list], new_columns: dict = None) -> None:
     """Create a table with the given schema if it doesn't exist,
     or add new columns if the table exists and new_columns are provided.
 
     Args:
         engine: SQLAlchemy engine
         table_name: Name of the table to create
-        schema: SQL CREATE TABLE statement
+        schema: SQL CREATE TABLE statement (string) or a list of sqlalchemy.Column objects.
         new_columns: Dictionary of column names and their SQL definitions to add if the table exists.
     """
+    logger.info(f"DEBUG: create_table_if_not_exists called. type(schema): {type(schema)}")
+    if isinstance(schema, list):
+        logger.info(f"DEBUG: schema is a list. type(schema[0]): {type(schema[0]) if schema else 'Empty List'}")
+
+    final_ddl = None
+    if isinstance(schema, str):
+        final_ddl = schema
+    elif isinstance(schema, list) and all(isinstance(col, Column) for col in schema):
+        logger.info("DEBUG: Schema recognized as a list of Column objects. Generating DDL.")
+        final_ddl = _generate_ddl_from_columns(table_name, schema)
+    else:
+        raise TypeError("Schema must be a SQL DDL string or a list of sqlalchemy.Column objects.")
+
     with engine.connect() as conn:
         result = conn.execute(
             text("SELECT 1 FROM information_schema.tables WHERE table_name = :table"),
             {'table': table_name}
         )
         if result.fetchone() is None:
-            conn.execute(text(schema))
+            conn.execute(text(final_ddl))
             logger.info(f"Created table '{table_name}'.")
         else:
             logger.info(f"Table '{table_name}' already exists.")
